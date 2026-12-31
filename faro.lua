@@ -713,6 +713,7 @@ local spinToggle -- idem (a declaração antiga da aba Combate foi removida)
 local megaToggle -- declarado antes: o watchdog (abaixo) lê o handle
 local raidToggle -- idem
 local fusionToggle -- idem
+local fusionModeDropdown -- idem
 
 local function megaBrainState()
 	local s = env.CodexMegaBrain
@@ -771,17 +772,100 @@ end
 
 env.CodexTeam = dreamTeam
 
-local function pickFocus(pool)
+local FUSION_LABEL = { split = "Split", focus = "Focus" }
+local function fusionMode()
+	return env.CodexMegaConfig and env.CodexMegaConfig.fusionMode == "focus" and "focus" or "split"
+end
+local function pickFocus(pool, mode)
+	local isMax = require(ReplicatedStorage.Shared.Modules.UnitStats).IsMaxLevel
 	local best
 	for _, c in ipairs(pool) do
-		local l, x = c.u.Level or 0, c.u.XP or 0
-		if not best or l < (best.u.Level or 0) or (l == (best.u.Level or 0) and x > (best.u.XP or 0)) then
-			best = c
+		if not isMax(c.u) then
+			if mode == "focus" then
+				return c -- o time ideal já vem do maior dano base para o menor
+			end
+			local l, x = c.u.Level or 0, c.u.XP or 0
+			if not best or l < (best.u.Level or 0) or (l == (best.u.Level or 0) and x > (best.u.XP or 0)) then
+				best = c
+			end
 		end
 	end
 	return best
 end
 env.CodexFocus = pickFocus
+
+local function aimFusion(s, pool)
+	local mode = fusionMode()
+	local focus, target = pickFocus(pool, mode), nil
+	if not focus then
+		s.targetUid, s.targetStartLevel = nil, nil
+		return nil
+	end
+	if mode == "focus" then
+		target = focus
+	else
+		for _, c in ipairs(pool) do
+			if c.uid == s.targetUid then
+				target = c
+			end
+		end
+		local maxed = target and require(ReplicatedStorage.Shared.Modules.UnitStats).IsMaxLevel(target.u)
+		local done = target and s.targetStartLevel and (target.u.Level or 0) > s.targetStartLevel
+		local newcomer = target and (focus.u.Level or 0) < (target.u.Level or 0) - 1
+		if not target or maxed or done or newcomer then
+			target = focus
+			s.targetStartLevel = nil
+		end
+	end
+	if s.targetUid ~= target.uid or not s.targetStartLevel then
+		s.targetUid, s.targetStartLevel = target.uid, target.u.Level
+	end
+	if env.CodexMegaConfig and env.CodexMegaConfig.focus ~= target.uid then
+		env.CodexMegaConfig.focus = target.uid
+		if env.CodexSaveMega then
+			env.CodexSaveMega()
+		end
+	end
+	return target
+end
+
+local function setFusionMode(mode)
+	assert(FUSION_LABEL[mode], "modo desconhecido")
+	if fusionMode() == mode then
+		return
+	end
+	env.CodexMegaConfig.fusionMode = mode
+	if env.CodexSaveMega then
+		env.CodexSaveMega()
+	end
+	local s = megaFusionState()
+	s.targetUid, s.targetStartLevel = nil, nil
+	if s.running then
+		pcall(function()
+			aimFusion(s, (dreamTeam((getInventoryUnits()))))
+		end)
+	end
+end
+
+local function trackFusion(s, target)
+	local need = require(ReplicatedStorage.Shared.Modules.UnitStats).GetXpNeeded
+	local total = target.u.XP or 0
+	for l = 1, (target.u.Level or 1) - 1 do
+		total = total + need(target.u, l)
+	end
+	local now, m = os.clock(), s.mark
+	if not m or m.uid ~= target.uid or total < m.xp or now < m.t then
+		s.mark = { uid = target.uid, xp = total, t = now }
+	elseif now - m.t >= 60 then
+		local keep = math.exp((m.t - now) / 1800)
+		s.gained = (s.gained or 0) * keep + total - m.xp
+		s.spent = (s.spent or 0) * keep + now - m.t
+		s.mark = { uid = target.uid, xp = total, t = now }
+		if s.spent >= 180 then
+			s.rate = s.gained / s.spent
+		end
+	end
+end
 
 local function startMegaFusion()
 	local s = megaFusionState()
@@ -812,32 +896,17 @@ local function startMegaFusion()
 						fodder[#fodder + 1] = { uid = uid, u = u, def = def }
 					end
 				end
-				local target
-				for _, c in ipairs(pool) do
-					if c.uid == s.targetUid then
-						target = c
-					end
-				end
-				local focus = pickFocus(pool)
-				local done = target and s.targetStartLevel and (target.u.Level or 0) > s.targetStartLevel
-				local newcomer = target and (focus.u.Level or 0) < (target.u.Level or 0) - 1
-				if focus and (not target or done or newcomer) then
-					target = focus
-					s.targetUid, s.targetStartLevel = focus.uid, focus.u.Level
-				end
-				if target and not s.targetStartLevel then
-					s.targetStartLevel = target.u.Level
-				end
-				if target and env.CodexMegaConfig and env.CodexMegaConfig.focus ~= target.uid then
-					env.CodexMegaConfig.focus = target.uid
-					if env.CodexSaveMega then
-						env.CodexSaveMega()
-					end
+				local target = aimFusion(s, pool)
+				if target then
+					trackFusion(s, target)
 				end
 				if #candidates == 0 then
 					s.targetUid = nil
 					s.targetStartLevel = nil
 					s.reason = "Nenhum personagem forte para upar"
+					task.wait(5)
+				elseif not target then
+					s.reason = "Time todo no level máximo"
 					task.wait(5)
 				elseif #fodder == 0 then
 					s.reason = "Sem personagem Legendary ou abaixo para fundir"
@@ -1563,7 +1632,7 @@ if megaTab then
 	megaToggle = safe("Mega Brain", function()
 		return megaTab:CreateToggle({
 			name = "Mega Brain",
-			description = "Alt no automático: ao ligar, viaja para a última ilha aberta e gira a estrela dela; ataque a 40 passos, auto-equipar best sempre, e fusão gradual nos mais fortes (gasta só Legendary para baixo, fora do time e sem cadeado).",
+			description = "Alt no automático: ao ligar, viaja para a última ilha aberta e gira a estrela dela; ataque a 40 passos, auto-equipar best sempre, e fusão nos mais fortes (gasta só Legendary para baixo, fora do time e sem cadeado).",
 			flag = "CodexMegaBrain",
 			forgetState = true,
 			value = (megaBrainState().running == true),
@@ -1574,6 +1643,31 @@ if megaTab then
 					startMegaBrain()
 				else
 					stopMegaBrain()
+				end
+			end,
+		})
+	end)
+end
+
+if megaTab then
+	fusionModeDropdown = safe("Modo da fusão", function()
+		return megaTab:CreateDropdown({
+			name = "Modo da fusão",
+			description = "Split: reparte entre o time, sempre no de menor level. Focus: tudo no de maior dano base até o level máximo, depois o próximo.",
+			flag = "CodexFusionMode",
+			forgetState = true,
+			options = { FUSION_LABEL.split, FUSION_LABEL.focus },
+			value = FUSION_LABEL[fusionMode()],
+			multiSelect = false,
+			callback = function(selected)
+				if type(selected) == "table" then
+					selected = selected[1]
+				end
+				for mode, label in pairs(FUSION_LABEL) do
+					if label == selected then
+						logEvent("fusionMode", mode)
+						setFusionMode(mode)
+					end
 				end
 			end,
 		})
@@ -1993,6 +2087,7 @@ env.CodexCombatControls = {
 	utilTab = utilTab,
 	equipBestToggle = equipBestToggle,
 	equipBestButton = equipBestButton,
+	fusionModeDropdown = fusionModeDropdown,
 	dailyTicketToggle = dailyTicketToggle,
 	dailyTicketButton = dailyTicketButton,
 	raidTab = raidTab,
@@ -2402,7 +2497,7 @@ end)
 				attack = { on = a.running == true, orders = a.orders, range = a.range, target = a.lastTarget, reason = a.error },
 				spin = { on = sp.running == true, count = sp.count, star = sp.star, reason = sp.reason, last = sp.last },
 				fusion = { on = f.running == true, target = f.targetUid, fused = f.fused, calls = f.calls, interval = f.interval, reason = f.reason },
-				megaFusion = { on = mf.running == true, target = mf.targetUid, fused = mf.fused, calls = mf.calls, reason = mf.reason },
+				megaFusion = { on = mf.running == true, target = mf.targetUid, fused = mf.fused, calls = mf.calls, reason = mf.reason, mode = fusionMode(), rate = mf.rate, slots = player:GetAttribute("UnitEquipSlots") or 5 },
 				autoEquip = { on = eq.running == true, equips = eq.equips, reason = eq.reason },
 				dailyTicket = { on = dt.running == true, claims = dt.claims, secondsToClaim = try(function() return math.floor(svcRaids:GetSecondsToClaim()) end), reason = dt.reason },
 				dailySpin = { on = ds.running == true, spins = ds.spins, seconds = math.floor(math.max(((all.DailySpin or {}).LastFree or 0) + 43200 - workspace:GetServerTimeNow(), 0)), total = (all.DailySpin or {}).Total, last = ds.last, reason = ds.reason },
@@ -2620,6 +2715,9 @@ end)
 			local n = math.clamp(math.floor(tonumber(v) or 5), 1, 60)
 			fusionState().interval = n
 			pcall(function() fusionIntervalSlider:Set(n, true) end)
+		elseif t == "fusionMode" then
+			setFusionMode(v)
+			pcall(function() fusionModeDropdown:Set(FUSION_LABEL[v]) end)
 		elseif t == "equipBest" then
 			callEquipBest(true)
 		elseif t == "claimTicket" then
