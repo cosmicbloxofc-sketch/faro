@@ -12,6 +12,14 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/cosmicbloxofc-sketch/
 
 Ele sempre baixa a versão mais nova.
 
+### V2
+
+Leva uma conta do zero até a última ilha sozinha: escolhe o primeiro personagem, clica, recolhe os ienes, gira quando compensa, abre os portões e, na última ilha, faz as missões das montarias.
+
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/cosmicbloxofc-sketch/faro/main/faro-v2.lua", true))()
+```
+
 ## Seu painel
 
 1. Na primeira vez, o script cria um painel e uma senha para o seu nick.
