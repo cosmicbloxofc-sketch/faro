@@ -2300,7 +2300,7 @@ env.CodexCombatReady = true
 			return dropOriginal(self, pos, list)
 		end
 		for _, d in pairs(list) do
-			claims[#claims + 1] = { id = d.Id, pos = pos, amount = d.Amount or 0, t = os.clock() }
+			claims[#claims + 1] = { id = d.Id, pos = pos, amount = d.Amount or 0, t = os.clock(), world = svcTravel:GetWorld() }
 		end
 	end
 	task.spawn(function()
@@ -2309,7 +2309,7 @@ env.CodexCombatReady = true
 			if r and #claims > 0 then
 				local keep, sent, max = {}, 0, reach()
 				for _, c in ipairs(claims) do
-					if os.clock() - c.t < 55 then
+					if os.clock() - c.t < 55 and c.world == svcTravel:GetWorld() then
 						if sent < 4 and (c.pos - r.Position).Magnitude <= max then
 							pcall(function()
 								svcEnemies.Network:fire("Pickup", c.id)
@@ -2567,14 +2567,121 @@ env.CodexCombatReady = true
 			end
 		end
 		spot = { at = os.clock(), world = route.id, pos = best or spot.pos, dps = dps, spinning = spinning, income = earns }
+		J.localIncome, J.localWorld = earns, route.id
 		J.income = spot.income
 		return spot.pos
+	end
+
+	local CREAM = 0.45
+	local patrol = { stops = {}, at = 1 }
+	local function patrolStops(worldId)
+		if patrol.world == worldId and #patrol.stops > 0 then
+			return patrol.stops
+		end
+		local left, stops = {}, {}
+		for _, s in ipairs(spawners(worldId)) do
+			if s.value / s.hp >= CREAM then
+				left[#left + 1] = s
+			end
+		end
+		while #left > 0 and #stops < 8 do
+			local best, count, spread
+			local function try(pos)
+				local n, far = 0, 0
+				for _, s in ipairs(left) do
+					local d = (s.pos - pos).Magnitude
+					if d <= 68 then
+						n, far = n + s.value, far + d
+					end
+				end
+				if not count or n > count or n == count and far < spread then
+					best, count, spread = pos, n, far
+				end
+			end
+			for i, a in ipairs(left) do
+				try(a.pos)
+				for j = i + 1, #left do
+					try((a.pos + left[j].pos) / 2)
+				end
+			end
+			local g = ground(best) or best + Vector3.new(0, 4, 0)
+			stops[#stops + 1] = { pos = g }
+			local rest = {}
+			for _, s in ipairs(left) do
+				if (s.pos - best).Magnitude > 68 then
+					rest[#rest + 1] = s
+				end
+			end
+			left = rest
+		end
+		patrol.world, patrol.stops = worldId, stops
+		return stops
+	end
+	local function patrolIncome(best, mult)
+		local click, hp, value, count = 0, 0, 0, 0
+		for _, c in ipairs(best) do
+			click = click + 8 * (math.ceil(c.attack * mult * 0.08) + 1)
+		end
+		for _, s in pairs({ { "Recoome", 8 }, { "Jeice", 4 } }) do
+			local e = Enemies[s[1]]
+			if e then
+				hp, value, count = hp + e.Health * s[2], value + e.Value * s[2], count + s[2]
+			end
+		end
+		local t = math.max(5.6, hp / math.max(click * 1.1, 1) + 4 * 0.4)
+		return value / t, count / t
+	end
+	local function patrolStep()
+		local stops = patrolStops("DBZ")
+		local r = root()
+		if #stops == 0 or not r then
+			return false
+		end
+		local value, life, here = {}, {}, nil
+		for i, st in ipairs(stops) do
+			value[i], life[i] = 0, 0
+			if (st.pos - r.Position).Magnitude < 12 then
+				here = i
+			end
+		end
+		local any = false
+		for _, e in ipairs(CollectionService:GetTagged("Attackable")) do
+			local def, hp = Enemies[e.Name], e:FindFirstChild("Health")
+			if def and hp and hp.Value > 0 and e.PrimaryPart and def.Value / def.Health >= CREAM then
+				for i, st in ipairs(stops) do
+					if (e.PrimaryPart.Position - st.pos).Magnitude <= 74 then
+						value[i], life[i], any = value[i] + def.Value, life[i] + hp.Value, true
+					end
+				end
+			end
+		end
+		J.cream = any
+		local click = math.max((J.dps or 100) * 0.5, 20)
+		local function rate(i)
+			return value[i] / (life[i] / click + (i == here and 0 or 0.45))
+		end
+		local best = nil
+		for i in ipairs(stops) do
+			if value[i] > 0 and (not best or rate(i) > rate(best)) then
+				best = i
+			end
+		end
+		if here and value[here] > 0 and (not best or rate(best) < rate(here) * 1.6) then
+			return true
+		end
+		best = best or not here and 1 or nil
+		if best and best ~= here then
+			place(stops[best].pos, "patrulha")
+			J.hopAt = os.clock()
+			J.hops = (J.hops or 0) + 1
+		end
+		return true
 	end
 
 	local orders = {}
 	local function fightTick()
 		local r = root()
-		if not r then
+		if not r or os.clock() - (J.hopAt or 0) < 0.14 then
 			return
 		end
 		local all = data:get({})
@@ -2599,8 +2706,10 @@ env.CodexCombatReady = true
 		for _, e in ipairs(CollectionService:GetTagged("Attackable")) do
 			local hp, p = e:FindFirstChild("Health"), e.PrimaryPart
 			local def = Enemies[e.Name]
-			if hp and hp.Value > 0 and p and def and (p.Position - r.Position).Magnitude <= 92 and not (J.hunt and not J.hunt[e.Name]) then
-				foes[#foes + 1] = { e = e, hp = hp.Value, full = math.max(def.Value or 0, 1) + killBonus(), share = math.min(hp.Value / math.max(def.Health or 1, 1), 1), pos = p.Position, free = svcCombat:GetFreeSlots(e) }
+			if hp and hp.Value > 0 and p and def and (p.Position - r.Position).Magnitude <= 92 and not (J.hunt and not J.hunt[e.Name]) and not (J.patrolling and J.cream and def.Value / def.Health < CREAM) then
+				local top = e:FindFirstChild("MaxHealth")
+				local max = math.max(top and top.Value or def.Health or 1, 1)
+				foes[#foes + 1] = { e = e, hp = hp.Value, clickOnly = J.patrolling, full = math.max((def.Value or 0) * max / math.max(def.Health or 1, 1), 1) + killBonus(), share = math.min(hp.Value / max, 1), pos = p.Position, free = svcCombat:GetFreeSlots(e) }
 			end
 		end
 		if #foes == 0 then
@@ -2619,7 +2728,7 @@ env.CodexCombatReady = true
 			for _, f in ipairs(foes) do
 				local others = (on[f.e] or 0) - (c.enemy == f.e and own or 0)
 				f.value = (f.hp / (others + own) < 2.5 and f.full or f.full * f.share) / (1 + f.hp / total / patience())
-				local walk = c.enemy == f.e and 0 or math.min((c.pos - f.pos).Magnitude / 26, 4)
+				local walk = c.enemy == f.e and 0 or f.clickOnly and 1 or math.min((c.pos - f.pos).Magnitude / 26, 4)
 				local full = (f.hp + c.hit * walk) / (others + own)
 				local after = f.value / (math.max(full, f.hp / (others + c.click)* 0.5) + 0.2)
 				local before = others > 0 and f.value / (f.hp / others + 0.2) or 0
@@ -2890,6 +2999,9 @@ env.CodexCombatReady = true
 		far = {}
 	end
 
+	local function formed(p)
+		return p.final and p.strong >= slots()
+	end
 	local QuestLines, QuestState = require(I.QuestLines), require(M.QuestState)
 	local function questTargets(all, line)
 		local quest = QuestState.GetCurrentQuest(all, line)
@@ -2902,36 +3014,55 @@ env.CodexCombatReady = true
 		end
 		return left, quest
 	end
-	local function questTime(all, line, dps)
-		local def, from, sum = QuestLines[line], QuestState.GetTurnedIn(all, line), 0
+	local function questCost(all, line, dps)
+		local def, from, time, yen = QuestLines[line], QuestState.GetTurnedIn(all, line), 0, 0
 		for i = from + 1, #def.Quests do
 			local left = i == from + 1 and questTargets(all, line) or def.Quests[i].Targets
 			for id, n in pairs(left) do
 				local e = Enemies[id]
 				if e then
 					local kill = e.Health / dps
-					sum = sum + n * math.max(kill + 0.4, (5 + kill) / (e.Boss and 1 or 4))
+					time = time + n * math.max(kill + 0.4, (5 + kill) / (e.Boss and 1 or 4))
+					yen = yen + n * (e.Value or 0)
 				end
 			end
-			sum = sum + 3
+			time = time + 3
 		end
-		return sum
+		return time, yen
+	end
+	local function stayIncome(p)
+		return math.max(J.localWorld == p.route.id and J.localIncome or 0, p.dps * 0.22)
 	end
 	local function pickMission(p)
-		if not (p.final and part("quests")) then
+		if p.index < 2 or not part("quests") then
 			return nil
 		end
-		local best, time = nil, math.huge
+		local best, time, top = nil, math.huge, 0
+		local mult = Bonuses.GetMultiplier(p.all, "Yen")
+		local stay = stayIncome(p)
+		local ahead = p.final and 4 * 3600 * stay or 0
+		for i = p.index + 1, #ROUTE do
+			ahead = ahead + (ROUTE[i].price or 0)
+		end
 		for i, route in ipairs(ROUTE) do
-			if QuestLines[route.id] and QuestState.GetStage(p.all, route.id) ~= "Done" then
-				local t = questTime(p.all, route.id, p.dps)
-				local limit = (i == #ROUTE and 1500 or 600) * (J.line == route.id and 2 or 1)
-				if t <= limit and (t < time and J.line ~= (best and best.id) or J.line == route.id) then
-					best, time = route, t
+			if i <= p.index and QuestLines[route.id] and QuestState.GetStage(p.all, route.id) ~= "Done" then
+				local t, yen = questCost(p.all, route.id, p.dps)
+				local score
+				if formed(p) then
+					score = t <= (i == #ROUTE and 1500 or 600) * (J.line == route.id and 2 or 1) and 1e6 / t or 0
+				else
+					score = (yen * 0.9 + ahead * 0.1 / mult) / t - stay
+					score = score > stay * 0.05 and score or 0
+				end
+				if J.line == route.id then
+					score = score * 1.5
+				end
+				if score > top then
+					best, time, top = route, t, score
 				end
 			end
 		end
-		return best, time
+		return best, time, top
 	end
 	local function giver(line)
 		for _, g in ipairs(CollectionService:GetTagged("QuestGiver")) do
@@ -2941,13 +3072,33 @@ env.CodexCombatReady = true
 		end
 		return nil
 	end
+	local function questByTheWay(all, line)
+		if not part("quests") or os.clock() - (J.askAt or 0) < 2.5 or os.clock() - (J.hopAt or 0) < 0.45 then
+			return
+		end
+		local stage, npc, r = QuestState.GetStage(all, line), giver(line), root()
+		if npc and r and (stage == "Available" or stage == "ReadyToTurnIn") and (npc:GetPivot().Position - r.Position).Magnitude < 27 then
+			J.askAt = os.clock()
+			task.spawn(function()
+				local svc = require(S.QuestsService)
+				if stage == "Available" then
+					svc:Start(line)
+				else
+					svc:TurnIn(line, false)
+				end
+			end)
+		end
+	end
 	local function missionStep(p, route, time)
 		local svc = require(S.QuestsService)
 		local line, all = route.id, p.all
 		if J.line ~= line then
 			note("Missões da " .. route.name)
 		end
-		J.line, J.stage, J.want, J.eta = line, "mission", false, math.floor(time)
+		J.line, J.stage, J.want, J.eta, J.missionEta = line, "mission", false, p.next and math.floor(math.max(p.next.price - p.yen, 0) / math.max(J.rate or 0, stayIncome(p) * 0.6)) or nil, math.floor(time)
+		if p.index == #ROUTE - 1 and J.eta then
+			boosts(all, J.eta)
+		end
 		J.quest = { done = QuestState.GetTurnedIn(all, line), total = #QuestLines[line].Quests, world = route.name }
 		if svcTravel:GetWorld() ~= route.id then
 			J.hunt = nil
@@ -3028,6 +3179,108 @@ env.CodexCombatReady = true
 		return (J.dps or 0) * 480 >= need
 	end
 
+	local svcTrial, TrialInfo = require(S.TrialService), require(I.Trials)
+	local trial = { id = "Lesser" }
+	J.trialLog = J.trialLog or {}
+	local function trialNote(text)
+		table.insert(J.trialLog, string.format("%.1f %s", os.clock(), text))
+		if #J.trialLog > 400 then
+			table.remove(J.trialLog, 1)
+		end
+	end
+	local function trialDoor()
+		local hub = workspace:FindFirstChild("Worlds") and workspace.Worlds:FindFirstChild("Trial")
+		local s = hub and hub:FindFirstChild("Schedule") and hub.Schedule:FindFirstChild(trial.id)
+		if not s then
+			return math.huge, 0
+		end
+		local left = (s:GetAttribute("ChangesAt") or 0) - workspace:GetServerTimeNow()
+		if s:GetAttribute("Open") == true then
+			return 0, left
+		end
+		return math.max(left, 0), 0
+	end
+	local function trialStep(p)
+		J.stage, J.want, J.hunt = "trial", false, nil
+		if not svcTrial:IsInRun() then
+			if trial.inside then
+				trial.inside, trial.done = false, os.clock()
+				trialNote("fim na sala " .. tostring(J.room))
+				note("Time Trial: chegou na sala " .. tostring(J.room or 0))
+				J.trialTest = nil
+				return 1
+			end
+			if svcTravel:GetWorld() ~= "Trial" then
+				travel("Trial")
+				return 0.5
+			end
+			local pad
+			for _, x in ipairs(CollectionService:GetTagged("TrialDoorPad")) do
+				if x:IsA("BasePart") and x:IsDescendantOf(workspace.Worlds.Trial:FindFirstChild(TrialInfo[trial.id].Door) or x) then
+					pad = x
+				end
+			end
+			local r = root()
+			if pad and r and (pad.Position - r.Position).Magnitude > 4 then
+				place(pad.Position + Vector3.new(0, 1, 0), "porta do trial")
+				return 0.5
+			end
+			if trialDoor() == 0 then
+				local result = svcTrial:Join()
+				trialNote("entrar: " .. tostring(result.Ok) .. " " .. tostring(result.Message))
+				return result.Ok and 1.5 or 2
+			end
+			J.reason = "Esperando a porta do Time Trial"
+			return 0.5
+		end
+		trial.inside, J.reason = true, nil
+		local phase, room = svcTrial:GetPhase(), svcTrial:GetRoom()
+		if room ~= J.room or phase ~= trial.phase then
+			trialNote(string.format("sala %s fase %s faltam %.0fs", tostring(room), tostring(phase), svcTrial:GetSecondsLeft()))
+		end
+		J.room, trial.phase = room, phase
+		local r = root()
+		if not r then
+			return 0.3
+		end
+		if phase == "Rest" then
+			for _, a in ipairs(CollectionService:GetTagged("TrialAltar")) do
+				if a:IsA("BasePart") and svcTrial._run and a:IsDescendantOf(svcTrial._run) then
+					if (a.Position - r.Position).Magnitude > 10 then
+						place(a.Position + Vector3.new(0, 4, 6), "altar")
+						task.wait(0.5)
+					end
+					local result = svcTrial:UseAltar()
+					trialNote("altar: " .. tostring(result.Ok) .. " " .. tostring(result.Message))
+					return 1.2
+				end
+			end
+			return 0.5
+		end
+		local near, dist, count, life = nil, math.huge, 0, 0
+		for _, e in ipairs(CollectionService:GetTagged("Attackable")) do
+			local hp = e:FindFirstChild("Health")
+			if hp and hp.Value > 0 and e.PrimaryPart then
+				local d = (e.PrimaryPart.Position - r.Position).Magnitude
+				if d < 700 then
+					count, life = count + 1, life + hp.Value
+					if d < dist then
+						near, dist = e.PrimaryPart.Position, d
+					end
+				end
+			end
+		end
+		if trial.count ~= count then
+			trial.count = count
+			trialNote(string.format("  sala %s: %d vivos, vida %d, perto %d, faltam %.0fs", tostring(room), count, life, near and dist or -1, svcTrial:GetSecondsLeft()))
+		end
+		if near and dist > 40 then
+			place(ground(near + Vector3.new(8, 0, 8)) or near + Vector3.new(0, 4, 0), "trial")
+			J.hopAt = os.clock()
+		end
+		return 0.25
+	end
+
 	local CARRY = { 1.5, 0.3 } -- quanto o dano de agora ainda serve na ilha seguinte
 	local function plan()
 		local all = data:get({})
@@ -3048,9 +3301,6 @@ env.CodexCombatReady = true
 		return { all = all, index = index, route = ROUTE[index], next = ROUTE[index + 1], final = index == last, mult = mult, best = best, set = set, dps = math.max(dps, 1), list = list, strong = strong, yen = all.Yen or 0 }
 	end
 	J.plan = plan
-	local function formed(p)
-		return p.final and p.strong >= slots()
-	end
 	local function wantsSpin(p)
 		if not p.route.star then
 			return false
@@ -3075,14 +3325,17 @@ env.CodexCombatReady = true
 		J.index, J.total, J.world, J.final, J.dps, J.strong, J.slots = p.index, #ROUTE, p.route.name, p.final, math.floor(p.dps), p.strong, slots()
 		J.next, J.price, J.yen = p.next and p.next.name or nil, p.next and p.next.price or nil, p.yen
 		J.formed = formed(p)
-		local mission, missionTime = pickMission(p)
-		if mission then
-			if p.strong == 0 then
-				fuse(p.all, p.best, p.set, p.list, p.mult)
-			end
+		local mission, missionTime, missionTop = pickMission(p)
+		if p.strong == 0 or not p.final then
+			fuse(p.all, p.best, p.set, p.list, p.mult)
+		end
+		if J.formed and mission then
 			return missionStep(p, mission, missionTime)
 		end
-		J.line, J.hunt, J.quest = nil, nil, nil
+		J.hunt, J.quest = nil, nil
+		if not mission then
+			J.line = nil
+		end
 		if J.formed then
 			J.active, J.stage = false, nil
 			note("Time formado: segue o Mega Brain de sempre")
@@ -3093,17 +3346,53 @@ env.CodexCombatReady = true
 			starter(p.all)
 			return 0.5
 		end
-		if svcTravel:GetWorld() ~= p.route.id then
+		if svcTrial:IsInRun() or trial.inside or J.trialTest and part("trial") and (trialDoor()) < 40 then
+			return trialStep(p)
+		end
+		local away = false
+		if p.index > 1 and not J.formed then
+			local price = StarPrice.ForPlayer(Stars[p.route.star], player)
+			local there = svcTravel:GetWorld() == p.route.id
+			local spins = part("spin") and wantsSpin(p)
+			local batch = math.min(price * (p.final and 8 or 12), p.next and p.next.price or math.huge)
+			local leave = p.next and p.yen >= p.next.price or #p.best < slots() or spins and (p.yen >= batch or there and p.yen >= price)
+			J.leave = leave
+			if not leave then
+				local stay = stayIncome(p)
+				local yen, kills = patrolIncome(p.best, p.mult)
+				local gain = part("patrol") and yen + kills * killBonus() - stay or 0
+				J.patrolIncome = yen * Bonuses.GetMultiplier(p.all, "Yen")
+				if gain > math.max(missionTop or 0, stay * (J.patrolling and 0 or 0.1)) then
+					away = true
+				elseif mission then
+					J.patrolling = false
+					return missionStep(p, mission, missionTime)
+				end
+			end
+		end
+		J.patrolling = away
+		local goal = away and ROUTE[1] or p.route
+		if svcTravel:GetWorld() ~= goal.id then
 			J.stage = "travel"
-			note("Indo para " .. p.route.name)
-			local ok, why = travel(p.route.id)
+			note("Indo para " .. goal.name)
+			local ok, why = travel(goal.id)
 			if not ok then
 				J.reason = "Não consegui viajar: " .. tostring(why)
 				return 5
 			end
 			spot = { at = -1e9 }
-			J.worldSpins = 0
+			patrol.world = nil
 			return 0.3
+		end
+		if away then
+			J.stage, J.want, J.reason = "patrol", false, nil
+			J.eta = p.next and math.floor(math.max(p.next.price - p.yen, 0) / math.max(J.rate or 0, (J.patrolIncome or 1) * 0.6)) or nil
+			patrolStep()
+			questByTheWay(p.all, ROUTE[1].id)
+			if p.index == #ROUTE - 1 then
+				boosts(p.all, J.eta)
+			end
+			return 0.08
 		end
 		local linger = p.index == 1 and (J.killsLeft or 0) > 0 and J.killsLeft < 260 and 0.9 * math.max(spot.income or 1, 1) < (J.bonus or 0)
 		J.linger = linger or nil
