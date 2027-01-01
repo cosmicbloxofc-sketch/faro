@@ -2427,8 +2427,12 @@ env.CodexCombatReady = true
 		end
 		return list
 	end
-	local function patience()
-		return J.want and 40 or math.clamp(J.eta or 120, 60, 600)
+	local function discount(seconds)
+		if J.want and not J.final then
+			return 1 / (1 + seconds / 40)
+		end
+		local span = math.max(J.final and 600 or J.eta or 240, 60) * 0.5
+		return seconds < span and 1 or span / seconds
 	end
 	local YenSteps = {}
 	for _, a in ipairs(require(I.Achievements)) do
@@ -2465,7 +2469,7 @@ env.CodexCombatReady = true
 		for _, s in ipairs(list) do
 			if (s.pos - pos).Magnitude <= 72 then
 				near[#near + 1] = s
-				s.rate = (s.value + extra) / (s.hp / dps + 0.25) / (1 + s.hp / dps / patience())
+				s.rate = (s.value + extra) / (s.hp / dps + (s.boss and 0.25 or 0.7)) * discount(s.hp / dps)
 			end
 		end
 		table.sort(near, function(a, b)
@@ -2476,7 +2480,7 @@ env.CodexCombatReady = true
 			if t >= 5 and s.rate < w / t then
 				break
 			end
-			local took = s.hp / dps + 0.25
+			local took = s.hp / dps + (s.boss and 0.25 or 0.7)
 			t, v, w = t + took, v + s.value, w + s.rate * took
 			if w / math.max(t, 5) > score then
 				score, real = w / math.max(t, 5), v / math.max(t, 5)
@@ -2727,7 +2731,7 @@ env.CodexCombatReady = true
 			local pick, top, current = nil, 0, 0
 			for _, f in ipairs(foes) do
 				local others = (on[f.e] or 0) - (c.enemy == f.e and own or 0)
-				f.value = (f.hp / (others + own) < 2.5 and f.full or f.full * f.share) / (1 + f.hp / total / patience())
+				f.value = (f.hp / (others + own) < 2.5 and f.full or f.full * f.share) * discount(f.hp / total)
 				local walk = c.enemy == f.e and 0 or f.clickOnly and 1 or math.min((c.pos - f.pos).Magnitude / 26, 4)
 				local full = (f.hp + c.hit * walk) / (others + own)
 				local after = f.value / (math.max(full, f.hp / (others + c.click)* 0.5) + 0.2)
@@ -3217,7 +3221,7 @@ env.CodexCombatReady = true
 	J.trialReach = trialReach
 	local function trialWorth(p)
 		if not formed(p) and p.index > 1 then
-			return not (p.next and p.yen >= p.next.price * 0.85)
+			return not (p.next and (p.next.price - p.yen) / math.max(stayIncome(p), J.rate or 0, 1) < 600)
 		end
 		local best = (p.all.Stats or {}).TrialBestRoom or 0
 		for _, a in ipairs(require(I.Achievements)) do
@@ -3308,7 +3312,7 @@ env.CodexCombatReady = true
 		return 0.25
 	end
 
-	local CARRY = { 1.5, 0.3 } -- quanto o dano de agora ainda serve na ilha seguinte
+	local CARRY = { 0.5, 0.3 } -- quanto o dano de agora ainda serve na ilha seguinte
 	local function plan()
 		local all = data:get({})
 		local index, last = 1, #ROUTE
