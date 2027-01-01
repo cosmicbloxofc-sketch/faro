@@ -3034,7 +3034,7 @@ env.CodexCombatReady = true
 		return math.max(J.localWorld == p.route.id and J.localIncome or 0, p.dps * 0.22)
 	end
 	local function pickMission(p)
-		if p.index < 2 or not part("quests") then
+		if not p.final or not part("quests") then
 			return nil
 		end
 		local best, time, top = nil, math.huge, 0
@@ -3200,6 +3200,33 @@ env.CodexCombatReady = true
 		end
 		return math.max(left, 0), 0
 	end
+	local function trialReach(dps)
+		local h, room = TrialInfo[trial.id].Health, 0
+		for first = 1, TrialInfo[trial.id].Rooms, 5 do
+			local life = 0
+			for i = first, first + 3 do
+				life = life + h.Boss * 1.4 * h.Growth ^ (i - 1)
+			end
+			if life / dps + 12 > TrialInfo[trial.id].SectionSeconds then
+				break
+			end
+			room = first + 4
+		end
+		return room
+	end
+	J.trialReach = trialReach
+	local function trialWorth(p)
+		if not formed(p) and p.index > 1 then
+			return not (p.next and p.yen >= p.next.price * 0.85)
+		end
+		local best = (p.all.Stats or {}).TrialBestRoom or 0
+		for _, a in ipairs(require(I.Achievements)) do
+			if a.Stat == "TrialBestRoom" and best < a.Tiers[1].Goal then
+				return trialReach(p.dps) >= a.Tiers[1].Goal
+			end
+		end
+		return false
+	end
 	local function trialStep(p)
 		J.stage, J.want, J.hunt = "trial", false, nil
 		if not svcTrial:IsInRun() then
@@ -3329,6 +3356,9 @@ env.CodexCombatReady = true
 		if p.strong == 0 or not p.final then
 			fuse(p.all, p.best, p.set, p.list, p.mult)
 		end
+		if svcTrial:IsInRun() or trial.inside or part("trial") and (trialDoor()) < 40 and trialWorth(p) then
+			return trialStep(p)
+		end
 		if J.formed and mission then
 			return missionStep(p, mission, missionTime)
 		end
@@ -3345,9 +3375,6 @@ env.CodexCombatReady = true
 		if p.all.StarterChosen == false then
 			starter(p.all)
 			return 0.5
-		end
-		if svcTrial:IsInRun() or trial.inside or J.trialTest and part("trial") and (trialDoor()) < 40 then
-			return trialStep(p)
 		end
 		local away = false
 		if p.index > 1 and not J.formed then
@@ -3555,7 +3582,7 @@ env.CodexCombatReady = true
 						pcall(codes, p.all)
 					end)
 					J.formed, J.dps, J.strong, J.final = formed(p), math.floor(p.dps), p.strong, p.final
-					J.active = not J.formed or pickMission(p) ~= nil
+					J.active = not J.formed or pickMission(p) ~= nil or svcTrial:IsInRun() or part("trial") and (trialDoor()) < 40 and trialWorth(p)
 				end
 				if J.active then
 					note("Jornada ligada")
