@@ -2515,7 +2515,7 @@ env.CodexCombatReady = true
 	end
 	local spot = { at = -1e9 }
 	local function chooseSpot(route, dps, spinning)
-		if spot.world == route.id and os.clock() - spot.at < 12 and dps < spot.dps * 1.25 and spot.spinning == spinning then
+		if spot.world == route.id and os.clock() - spot.at < 12 and dps < spot.dps * 1.25 and spot.spinning == spinning and spot.parked == J.parked then
 			return spot.pos
 		end
 		local list, model = spawners(route.id), route.star and starModel(route.star)
@@ -2538,6 +2538,13 @@ env.CodexCombatReady = true
 				crowd = crowd + math.clamp(1 - ((x - pos).Magnitude - 40) / 70, 0, 1)
 			end
 			v = v / (1 + 0.55 * crowd)
+			if J.parked then
+				for _, s in ipairs(list) do
+					if s.boss and (s.pos - pos).Magnitude <= 72 then
+						v = v + 1e6
+					end
+				end
+			end
 			if spinning and starPos and (pos - starPos).Magnitude > 30 then
 				v = v * ((pos - starPos).Magnitude < 130 and 0.9 or 0.7)
 			end
@@ -2551,7 +2558,7 @@ env.CodexCombatReady = true
 				end
 			end
 		end
-		for i, a in ipairs(list) do
+		for i, a in ipairs(J.parked and starPos and {} or list) do
 			try(a.pos)
 			for j = i + 1, #list do
 				if (a.pos - list[j].pos).Magnitude < 130 then
@@ -2563,14 +2570,14 @@ env.CodexCombatReady = true
 			end
 		end
 		if starPos then
-			for r = 12, 28, 8 do
+			for r = 10, 26, 8 do
 				for k = 0, 7 do
 					local a = k * math.pi / 4
 					try(starPos + Vector3.new(math.cos(a) * r, 0, math.sin(a) * r))
 				end
 			end
 		end
-		spot = { at = os.clock(), world = route.id, pos = best or spot.pos, dps = dps, spinning = spinning, income = earns }
+		spot = { at = os.clock(), world = route.id, pos = best or spot.pos, dps = dps, spinning = spinning, parked = J.parked, income = earns }
 		J.localIncome, J.localWorld = earns, route.id
 		J.income = spot.income
 		return spot.pos
@@ -2713,7 +2720,7 @@ env.CodexCombatReady = true
 			if hp and hp.Value > 0 and p and def and (p.Position - r.Position).Magnitude <= 92 and not (J.hunt and not J.hunt[e.Name]) and not (J.patrolling and J.cream and def.Value / def.Health < CREAM) then
 				local top = e:FindFirstChild("MaxHealth")
 				local max = math.max(top and top.Value or def.Health or 1, 1)
-				foes[#foes + 1] = { e = e, hp = hp.Value, clickOnly = J.patrolling, full = math.max((def.Value or 0) * max / math.max(def.Health or 1, 1), 1) + killBonus(), share = math.min(hp.Value / max, 1), pos = p.Position, free = svcCombat:GetFreeSlots(e) }
+				foes[#foes + 1] = { e = e, hp = hp.Value, clickOnly = J.patrolling, full = (math.max((def.Value or 0) * max / math.max(def.Health or 1, 1), 1) + killBonus()) * (J.parked and def.Boss and 6 or 1), share = math.min(hp.Value / max, 1), pos = p.Position, free = svcCombat:GetFreeSlots(e) }
 			end
 		end
 		if #foes == 0 then
@@ -3540,6 +3547,7 @@ env.CodexCombatReady = true
 		J.want, J.stage = want, p.final and "grow" or want and "team" or "save"
 		local star = p.route.star and Stars[p.route.star]
 		local price = star and StarPrice.ForPlayer(star, player) or math.huge
+		J.parked = want and p.final and (rich(p) or J.parked and p.yen >= price * 60) or nil
 		local anchor = chooseSpot(p.route, p.dps, want)
 		local r = root()
 		if anchor and r and (r.Position - anchor).Magnitude > 9 then
