@@ -1689,7 +1689,7 @@ if megaTab then
 	megaToggle = safe("Mega Brain", function()
 		return megaTab:CreateToggle({
 			name = "Mega Brain",
-			description = "Alt no automático: ao ligar, viaja para a última ilha aberta e gira a estrela dela; ataque a 40 passos, auto-equipar best sempre, e fusão nos mais fortes (gasta só Legendary para baixo, fora do time e sem cadeado).",
+			description = "Joga sozinho. Conta nova vai da primeira à última ilha; conta pronta gira, funde e faz raid. A fusão gasta só Legendary para baixo, fora do time e sem cadeado.",
 			flag = "CodexMegaBrain",
 			forgetState = true,
 			value = (megaBrainState().running == true),
@@ -1729,6 +1729,32 @@ if megaTab then
 			end,
 		})
 	end)
+	env.CodexJourneyText = safe("Agora", function()
+		return megaTab:CreateText({ name = "Agora", text = "Começando..." })
+	end)
+	env.CodexPartToggles = {}
+	for _, o in ipairs({
+		{ "journey", "Jornada", "Leva a conta da primeira à última ilha, girando só quando compensa." },
+		{ "click", "Clique automático", "8 cliques por segundo no alvo do time. Quase dobra o dano." },
+		{ "coins", "Moedas na hora", "Recolhe os ienes do chão sem andar até eles." },
+		{ "boosts", "Poções", "Usa as de iene e de dano na reta final da espera mais longa." },
+		{ "quests", "Missões e montarias", "Na última ilha, faz as missões de cada ilha quando o dano já dá conta." },
+		{ "trial", "Time Trial", "Entra quando o dano alcança a próxima recompensa (sala 25: +1 estrela por giro)." },
+	}) do
+		env.CodexPartToggles[o[1]] = safe(o[2], function()
+			return megaTab:CreateToggle({
+				name = o[2],
+				description = o[3],
+				flag = "FaroPart" .. o[1],
+				forgetState = true,
+				value = env.CodexMegaConfig[o[1]] ~= false,
+				callback = function(value)
+					env.CodexMegaConfig[o[1]] = value == true
+					env.CodexSaveMega()
+				end,
+			})
+		end)
+	end
 end
 
 local tab = safe("Aba Combate", function()
@@ -2257,7 +2283,8 @@ env.CodexCombatReady = true
 		end
 	end)
 
-	local claims, far = {}, {}
+	local claims, far = J.claims or {}, {}
+	J.claims = claims
 	local dropOriginal = env.CodexDropOriginal or svcEnemies.DropYen
 	env.CodexDropOriginal = dropOriginal
 	local function reach()
@@ -2295,6 +2322,7 @@ env.CodexCombatReady = true
 					end
 				end
 				claims, far = keep, {}
+				J.claims = claims
 				for _, c in ipairs(keep) do
 					if (c.pos - r.Position).Magnitude > max then
 						far[#far + 1] = c
@@ -2443,15 +2471,18 @@ env.CodexCombatReady = true
 		table.sort(near, function(a, b)
 			return a.rate > b.rate
 		end)
-		local t, v, best = 0, 0, 0
+		local t, v, w, score, real = 0, 0, 0, 0, 0
 		for _, s in ipairs(near) do
-			if t >= 5 and s.rate < v / t then
+			if t >= 5 and s.rate < w / t then
 				break
 			end
-			t, v = t + s.hp / dps + 0.25, v + s.value + extra
-			best = math.max(best, v / math.max(t, 5))
+			local took = s.hp / dps + 0.25
+			t, v, w = t + took, v + s.value, w + s.rate * took
+			if w / math.max(t, 5) > score then
+				score, real = w / math.max(t, 5), v / math.max(t, 5)
+			end
 		end
-		return best
+		return score, real
 	end
 	local ray = RaycastParams.new()
 	ray.FilterType = Enum.RaycastFilterType.Exclude
@@ -2488,7 +2519,7 @@ env.CodexCombatReady = true
 		if #list == 0 then
 			return nil
 		end
-		local best, value = nil, -1
+		local best, value, earns = nil, -1, 0
 		local rivals = {}
 		for _, pl in ipairs(game:GetService("Players"):GetPlayers()) do
 			local c = pl ~= player and pl.Character
@@ -2497,7 +2528,7 @@ env.CodexCombatReady = true
 			end
 		end
 		local function try(pos)
-			local v = income(pos, list, dps)
+			local v, real = income(pos, list, dps)
 			local crowd = 0
 			for _, x in ipairs(rivals) do
 				crowd = crowd + math.clamp(1 - ((x - pos).Magnitude - 40) / 70, 0, 1)
@@ -2512,7 +2543,7 @@ env.CodexCombatReady = true
 			if v > value then
 				local g = ground(pos)
 				if g then
-					best, value = g, v
+					best, value, earns = g, v, real
 				end
 			end
 		end
@@ -2535,7 +2566,7 @@ env.CodexCombatReady = true
 				end
 			end
 		end
-		spot = { at = os.clock(), world = route.id, pos = best or spot.pos, dps = dps, spinning = spinning, income = math.max(value, 0) }
+		spot = { at = os.clock(), world = route.id, pos = best or spot.pos, dps = dps, spinning = spinning, income = earns }
 		J.income = spot.income
 		return spot.pos
 	end
@@ -2847,6 +2878,18 @@ env.CodexCombatReady = true
 		end
 	end
 
+	local function fetchFar(anchor)
+		local r = root()
+		if #far == 0 or not r then
+			return
+		end
+		local back = anchor or r.Position
+		place(ground(far[1].pos) or far[1].pos + Vector3.new(0, 4, 0), "moeda")
+		task.wait(0.5)
+		place(back, "volta")
+		far = {}
+	end
+
 	local QuestLines, QuestState = require(I.QuestLines), require(M.QuestState)
 	local function questTargets(all, line)
 		local quest = QuestState.GetCurrentQuest(all, line)
@@ -2967,6 +3010,8 @@ env.CodexCombatReady = true
 		end
 		if near and close == 0 and dist > 70 then
 			place(ground(near + Vector3.new(6, 0, 6)) or near + Vector3.new(0, 5, 0), "alvo da missão")
+		else
+			fetchFar()
 		end
 		return 0.3
 	end
@@ -3060,7 +3105,7 @@ env.CodexCombatReady = true
 			J.worldSpins = 0
 			return 0.3
 		end
-		local linger = p.index == 1 and (J.killsLeft or 0) > 0 and J.killsLeft < 260 and J.killsLeft * 0.9 * math.max(spot.income or 1, 1) < (J.bonus or 0) * J.killsLeft
+		local linger = p.index == 1 and (J.killsLeft or 0) > 0 and J.killsLeft < 260 and 0.9 * math.max(spot.income or 1, 1) < (J.bonus or 0)
 		J.linger = linger or nil
 		if p.next and p.yen >= p.next.price and not linger then
 			J.stage = "unlock"
@@ -3124,17 +3169,7 @@ env.CodexCombatReady = true
 		else
 			J.eta = nil
 		end
-		if #far > 0 and not want then
-			local c = far[1]
-			local near = ground(c.pos)
-			if near then
-				place(near)
-				task.wait(0.45)
-				if anchor then
-					place(anchor)
-				end
-			end
-		end
+		fetchFar(anchor)
 		return 0.2
 	end
 
@@ -3151,6 +3186,45 @@ env.CodexCombatReady = true
 	J.ownsFusion = function()
 		return J.active and (not J.final or (J.strong or 0) == 0)
 	end
+
+	local function short(n)
+		n = n or 0
+		for _, s in ipairs({ { 1e9, "B" }, { 1e6, "M" }, { 1e3, "K" } }) do
+			if n >= s[1] then
+				return (string.gsub(string.format("%.1f", n / s[1]), "%.0$", "")) .. s[2]
+			end
+		end
+		return tostring(math.floor(n))
+	end
+	task.spawn(function()
+		local shownText
+		while alive() do
+			local line
+			if not megaOn() then
+				line = "Mega Brain desligado."
+			elseif raidBusy() then
+				line = env.CodexRaidFarm.reason or "Na raid"
+			elseif not J.active then
+				line = J.formed and "Time formado. Girando, fundindo e esperando a raid." or "Olhando a conta..."
+			elseif J.stage == "mission" and J.quest then
+				line = string.format("%s: missão %d de %d%s", J.quest.world, J.quest.done + 1, J.quest.total, J.quest.name and " (" .. J.quest.name .. ")" or "")
+			elseif J.stage == "trial" then
+				line = "Time Trial, sala " .. tostring(J.room or 0)
+			elseif J.final then
+				line = string.format("%s: ficando forte. %d de %d no time com Mythical ou melhor.", J.world or "", J.strong or 0, J.slots or 3)
+			else
+				line = string.format("%s. %s: %s de %s para a %s", J.world or "", J.want and "Reforçando o time" or "Juntando", short(J.yen), short(J.price), J.next or "próxima ilha")
+			end
+			line = line .. "\nDano do time: " .. short(J.dps) .. " por segundo" .. ((J.rate or 0) > 0 and ". Ienes: " .. short(J.rate) .. " por segundo" or "")
+			if line ~= shownText and env.CodexJourneyText then
+				shownText = line
+				pcall(function()
+					env.CodexJourneyText:Set(line)
+				end)
+			end
+			task.wait(2)
+		end
+	end)
 
 	task.spawn(function()
 		local lastYen, lastT, sum, time = nil, nil, 0, 0
@@ -3837,6 +3911,7 @@ end)
 			assert(type(v) == "boolean", "valor inválido")
 			env.CodexMegaConfig[t] = v
 			saveMegaConfig()
+			pcall(function() env.CodexPartToggles[t]:Set(v, true) end)
 		elseif t == "light" then
 			setLight(v == true)
 		elseif t == "star" then
@@ -3908,6 +3983,9 @@ end)
 		end
 		attackState().range = cfg.range or attackState().range
 		pcall(function() fusionModeDropdown:Set(FUSION_LABEL[fusionMode()]) end)
+		for k, handle in pairs(env.CodexPartToggles or {}) do
+			pcall(function() handle:Set(cfg[k] ~= false, true) end)
+		end
 		env.CodexCloudReset()
 		saveMegaConfig()
 		cfg.at = c.at
