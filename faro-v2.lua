@@ -1275,7 +1275,7 @@ local function startRaidFarm()
 					end
 					s.reason = "Ainda fraco para a " .. name .. ". Guardando o ticket"
 					return 10
-				elseif not raid or raid.Arena ~= s.raidId then
+				elseif not raid or raid.Arena ~= s.raidId and not (env.CodexJornada and env.CodexJornada.raidAny and env.CodexJornada.raidAny(raid)) then
 					if s.busy then
 						goBack(ts)
 					end
@@ -2772,16 +2772,21 @@ env.CodexCombatReady = true
 			place(near, "estrela")
 			task.wait(0.35)
 		end
+		while os.clock() < nextSpin do
+			task.wait()
+		end
+		local sent = os.clock()
 		local result = svcSummon.Network:fetch("Open", key)
 		if hop and anchor then
 			place(anchor, "volta")
 		end
-		nextSpin = os.clock() + SummonCfg.OpenCycleSeconds / math.max(1, svcSummon:GetOpenSpeed()) + 0.05
+		nextSpin = sent + SummonCfg.OpenCycleSeconds / math.max(1, svcSummon:GetOpenSpeed()) + 0.05
 		local s = spinState()
 		s.star = key
 		if type(result) ~= "table" or type(result.Results) ~= "table" or #result.Results == 0 then
 			s.reason = "O servidor recusou o giro"
-			nextSpin = os.clock() + 2.5
+			J.refused = (J.refused or 0) + 1
+			nextSpin = os.clock() + 1.5
 			return false
 		end
 		s.reason = nil
@@ -2807,6 +2812,59 @@ env.CodexCombatReady = true
 	local FODDER = { Common = true, Rare = true, Epic = true, Legendary = true }
 	local STRONG = { Mythical = true, Special = true, Raid = true, Secret = true }
 	local nextFuse = 0
+	local function inherit(p)
+		if os.clock() < nextFuse or not part("fusion") or #p.best < slots() then
+			return false
+		end
+		local new, old, gain = nil, nil, p.dps * 0.005
+		for _, c in ipairs(p.list) do
+			if not p.set[c.uid] and c.attack * 8 > p.best[#p.best].attack and not (J.keepOff and J.keepOff[c.uid]) then
+				local lost = 0
+				if FODDER[c.rarity] then
+					local _, x = bestFeed(p.best, UnitStats.GetFuseXp(c.u, xpMult()), p.mult)
+					lost = x
+				end
+				for _, m in ipairs(p.best) do
+					if FODDER[m.rarity] and m.u.Locked ~= true and not UnitStats.IsPermanent(m.u) then
+						local level, left = UnitStats.ApplyXp(c.u, UnitStats.GetFuseXp(m.u, xpMult()))
+						local g = valueAt(c.u, level, left, p.mult) - valueAt(m.u, UnitStats.GetLevel(m.u), UnitStats.GetXp(m.u), p.mult) - lost
+						if g > gain then
+							new, old, gain = c, m, g
+						end
+					end
+				end
+			end
+		end
+		if not new then
+			return false
+		end
+		local held = env.CodexHold
+		env.CodexHold = true
+		local ok, result = pcall(function()
+			svcUnits:Unequip(old.uid)
+			task.wait(0.3)
+			svcUnits:Equip(new.uid)
+			task.wait(0.3)
+			return svcUnits:Fuse({ old.uid }, new.uid)
+		end)
+		env.CodexHold = held
+		J.equipAt = os.clock()
+		if ok and type(result) == "table" and not result.Refusal then
+			nextFuse = os.clock() + 12
+			note(string.format("%s herdou o XP de %s level %d", Units[new.u.Name].DisplayName or new.u.Name, Units[old.u.Name].DisplayName or old.u.Name, UnitStats.GetLevel(old.u)))
+		else
+			J.inheritFail = tostring(ok and type(result) == "table" and result.Refusal or result)
+			nextFuse = os.clock() + math.max(3, ok and type(result) == "table" and tonumber(result.Seconds) or 3)
+			J.tries = J.tries or {}
+			J.tries[new.uid] = (J.tries[new.uid] or 0) + 1
+			if J.tries[new.uid] >= 5 then
+				J.keepOff = J.keepOff or {}
+				J.keepOff[new.uid] = true
+			end
+			svcUnits:EquipBest()
+		end
+		return true
+	end
 	local function fuse(all, best, set, list, mult)
 		if os.clock() < nextFuse or not part("fusion") then
 			return
@@ -2983,6 +3041,22 @@ env.CodexCombatReady = true
 		for _, p in ipairs({ { "YenBoost", "Yen" }, { "DamageBoost", "Damage" } }) do
 			local n = have[p[1]] or 0
 			if n > 0 and (type(active[p[2]]) ~= "number" or active[p[2]] < 30) and seconds > 60 and seconds <= n * 660 then
+				if useItem(p[1]) then
+					note("Usando " .. p[1])
+				end
+				task.wait(0.6)
+			end
+		end
+	end
+
+	local function spinBoosts(all)
+		if os.clock() < boostAt or not part("boosts") then
+			return
+		end
+		boostAt = os.clock() + 20
+		local have, active = all.Items or {}, all.Boosts or {}
+		for _, p in ipairs({ { "LuckBoost", "Luck" }, { "ShinyPotion", "Shiny" }, { "XPBoost", "Xp" } }) do
+			if (have[p[1]] or 0) > 0 and (type(active[p[2]]) ~= "number" or active[p[2]] < 5) then
 				if useItem(p[1]) then
 					note("Usando " .. p[1])
 				end
@@ -3183,6 +3257,14 @@ env.CodexCombatReady = true
 		return (J.dps or 0) * 480 >= need
 	end
 
+	J.raidAny = function(raid)
+		if not (J.active and J.final) or J.formed or env.CodexMegaConfig.raidPicked then
+			return false
+		end
+		local all = data:get({})
+		return ((all.Items or {}).DailyRaidTicket or 0) > 0 and ((all.Stats or {}).RaidWins or 0) < 15 and J.raidOk(raid)
+	end
+
 	local svcTrial, TrialInfo = require(S.TrialService), require(I.Trials)
 	local trial = { id = "Lesser" }
 	J.trialLog = J.trialLog or {}
@@ -3219,8 +3301,11 @@ env.CodexCombatReady = true
 		return room
 	end
 	J.trialReach = trialReach
+	local function rich(p)
+		return p.final and not formed(p) and p.route.star ~= nil and p.yen >= StarPrice.ForPlayer(Stars[p.route.star], player) * 240
+	end
 	local function trialWorth(p)
-		if not formed(p) and p.index > 1 then
+		if not formed(p) and p.index > 1 and not rich(p) then
 			return not (p.next and (p.next.price - p.yen) / math.max(stayIncome(p), J.rate or 0, 1) < 600)
 		end
 		local best = (p.all.Stats or {}).TrialBestRoom or 0
@@ -3356,6 +3441,9 @@ env.CodexCombatReady = true
 		J.index, J.total, J.world, J.final, J.dps, J.strong, J.slots = p.index, #ROUTE, p.route.name, p.final, math.floor(p.dps), p.strong, slots()
 		J.next, J.price, J.yen = p.next and p.next.name or nil, p.next and p.next.price or nil, p.yen
 		J.formed = formed(p)
+		if inherit(p) then
+			return 0.4
+		end
 		local mission, missionTime, missionTop = pickMission(p)
 		if p.strong == 0 or not p.final then
 			fuse(p.all, p.best, p.set, p.list, p.mult)
@@ -3458,7 +3546,7 @@ env.CodexCombatReady = true
 			place(anchor, "ponto")
 		end
 		J.reason = not anchor and "Procurando inimigos" or nil
-		if want and p.yen >= price and os.clock() >= nextSpin then
+		if want and p.yen >= price and os.clock() >= nextSpin - 0.45 then -- a ida até a estrela cabe na espera
 			if svcSummon:GetFreeSlots() > 0 then
 				if spin(p.route, anchor) and #p.best < slots() then
 					task.wait(0.3)
@@ -3488,9 +3576,12 @@ env.CodexCombatReady = true
 			end
 		else
 			J.eta = nil
+			if want and rich(p) then
+				spinBoosts(p.all)
+			end
 		end
 		fetchFar(anchor)
-		return 0.2
+		return want and p.yen >= price and math.clamp(nextSpin - 0.45 - os.clock(), 0.03, 0.2) or 0.2
 	end
 
 	J.report = function()
