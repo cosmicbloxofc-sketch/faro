@@ -261,6 +261,9 @@ local function startSpin()
 					s.reason = "Pausado durante a raid"
 					task.wait(3)
 				end
+				if s.reason == "Pausado durante a raid" then
+					s.reason = nil
+				end
 				while s.running and s.gen == gen and env.CodexJornada and env.CodexJornada.active do
 					task.wait(1)
 				end
@@ -1343,8 +1346,14 @@ local function startRaidFarm()
 			end
 			task.wait(ok and wait or 8)
 		end
-		if s.gen == gen and s.busy and not svc:IsInRaid() then
+		while s.gen == gen and s.busy and svc:IsInRaid() do
+			task.wait(1.5)
+		end
+		if s.gen == gen and s.busy then
 			pcall(goBack, ts)
+			if s.gen == gen then
+				s.busy = false
+			end
 		end
 	end)
 end
@@ -3088,6 +3097,15 @@ env.CodexCombatReady = true
 		return p.final and p.strong >= slots()
 	end
 	local QuestLines, QuestState = require(I.QuestLines), require(M.QuestState)
+	local function starsFirst(p)
+		if not (p.final and p.route.star and part("spin")) then
+			J.starry = nil
+			return false
+		end
+		local price = StarPrice.ForPlayer(Stars[p.route.star], player)
+		J.starry = p.yen >= price * (J.starry and 1 or 60) or nil
+		return J.starry == true
+	end
 	local function questTargets(all, line)
 		local quest = QuestState.GetCurrentQuest(all, line)
 		local active, left = QuestState.GetActive(all, line), {}
@@ -3458,7 +3476,7 @@ env.CodexCombatReady = true
 		if svcTrial:IsInRun() or trial.inside or part("trial") and (trialDoor()) < 40 and trialWorth(p) then
 			return trialStep(p)
 		end
-		if J.formed and mission then
+		if J.formed and mission and not starsFirst(p) then
 			return missionStep(p, mission, missionTime)
 		end
 		J.hunt, J.quest = nil, nil
@@ -3466,7 +3484,7 @@ env.CodexCombatReady = true
 			J.line = nil
 		end
 		if J.formed then
-			J.active, J.stage = false, nil
+			J.active, J.stage, J.line = false, nil, nil
 			note("Time formado: segue o Mega Brain de sempre")
 			task.spawn(travelToMegaBase)
 			return 5
@@ -3685,7 +3703,7 @@ env.CodexCombatReady = true
 						pcall(codes, p.all)
 					end)
 					J.formed, J.dps, J.strong, J.final = formed(p), math.floor(p.dps), p.strong, p.final
-					J.active = not J.formed or pickMission(p) ~= nil or svcTrial:IsInRun() or part("trial") and (trialDoor()) < 40 and trialWorth(p)
+					J.active = not J.formed or pickMission(p) ~= nil and not starsFirst(p) or svcTrial:IsInRun() or part("trial") and (trialDoor()) < 40 and trialWorth(p)
 				end
 				if J.active then
 					note("Jornada ligada")
@@ -3795,6 +3813,14 @@ task.spawn(function()
 				end
 			end
 			local rf = env.CodexRaidFarm
+			if rf and rf.busy and not rf.running and not require(ReplicatedStorage.Shared.Services.RaidsService):IsInRaid() then
+				rf.stuck = (rf.stuck or 0) + 1
+				if rf.stuck >= 10 then
+					rf.busy, rf.stuck = false, 0
+				end
+			elseif rf then
+				rf.stuck = 0
+			end
 			if raidToggle and raidToggle.value == true and rf and not rf.running then
 				if rf.reason and string.sub(rf.reason, 1, 5) == "Falha" then
 					raidToggle:Set(false, true)
