@@ -2196,7 +2196,7 @@ pcall(function()
 	if queue and not env.CodexFila and env.CodexMegaConfig.sempre ~= true then
 		env.CodexFila = true
 		queue([[for _ = 1, 40 do
-	local ok, src = pcall(function() return game:HttpGet("https://raw.githubusercontent.com/cosmicbloxofc-sketch/faro/main/faro.lua") end)
+	local ok, src = pcall(function() return game:HttpGet("https://raw.githubusercontent.com/cosmicbloxofc-sketch/faro/main/faro.lua", true) end)
 	if ok and type(src) == "string" and #src > 1000 then loadstring(src)() break end
 	task.wait(5)
 end]])

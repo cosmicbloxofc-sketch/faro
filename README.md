@@ -7,7 +7,7 @@ Script para **[LANÇAMENTO] Lendas de Anime**, no Roblox. Gira, ataca, funde, eq
 Cole no executor, dentro do jogo:
 
 ```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/cosmicbloxofc-sketch/faro/main/faro.lua"))()
+loadstring(game:HttpGet("https://raw.githubusercontent.com/cosmicbloxofc-sketch/faro/main/faro.lua", true))()
 ```
 
 Ele sempre baixa a versão mais nova.
