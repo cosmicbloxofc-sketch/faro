@@ -1,0 +1,19 @@
+[
+  {"linha": "painel", "em": "2027-01-02T12:51:53-03:00", "t": "Lista de versões", "x": ["Este botão: tudo que foi lançado, com data e o que mudou.", "O botão de copiar da entrada agora copia a V2."]},
+  {"linha": "v2", "v": "2.7", "em": "2027-01-01T17:39:56-03:00", "t": "Giro não trava mais depois da raid", "x": ["Desligar a raid estando dentro dela parava o giro, as missões e a viagem. Agora ele espera a raid acabar e segue.", "Com o time formado, a estrela vem antes das missões. Missão só quando falta iene para girar."]},
+  {"linha": "v2", "v": "2.6", "em": "2027-01-01T13:08:22-03:00", "t": "Fica na estrela girando e batendo no chefe", "x": ["Com dinheiro para 240 giros, não sai mais de perto da estrela e ataca o chefe que alcança dali.", "Volta a juntar iene quando o saldo cai abaixo de 60 giros."]},
+  {"linha": "v2", "v": "2.5", "em": "2027-01-01T11:59:00-03:00", "t": "Giro sem parar na última ilha", "x": ["Um giro a cada 4,56 segundos, contra 4,92 antes. O mínimo do jogo é 4,5.", "Herança de XP: personagem melhor entra no time recebendo 75% do XP de quem saiu.", "O ticket diário vale para qualquer raid que dê para vencer."]},
+  {"linha": "v2", "v": "2.4", "em": "2027-01-01T05:12:01-03:00", "t": "Chefes na hora de juntar iene", "x": ["Chefe entra na conta quando paga mais pelo tempo gasto.", "Time Trial também na espera do próximo portão, quando ela é longa."]},
+  {"linha": "v2", "v": "2.3", "em": "2027-01-01T04:41:59-03:00", "t": "Time Trial durante a jornada", "x": ["Entra antes da última ilha também: rende mais iene do que ficar nela.", "Missões só na última ilha."]},
+  {"linha": "v2", "v": "2.2", "em": "2027-01-01T04:22:34-03:00", "t": "Patrulha na primeira ilha", "x": ["Passa pelos inimigos que pagam mais, em vez de esperar parado."]},
+  {"linha": "v2", "v": "2.1", "em": "2027-01-01T04:15:03-03:00", "t": "Busca moeda que caiu longe", "x": ["Escolhe melhor o lugar de ficar.", "Liga e desliga cada parte no menu do jogo: jornada, clique, moedas, poções, missões e Time Trial."]},
+  {"linha": "v2", "v": "2.0", "em": "2027-01-01T04:10:57-03:00", "t": "Joga sozinho da primeira à última ilha", "x": ["Escolhe o primeiro personagem, clica, recolhe os ienes, gira quando compensa e abre os portões.", "Reconhece a mesma conta em outro aparelho e traz a senha e os ajustes."]},
+  {"linha": "painel", "em": "2027-01-01T04:08:26-03:00", "t": "Jornada na tela inicial", "x": ["Mostra em que ilha a conta está e o que falta para a próxima.", "Liga e desliga as partes novas da V2."]},
+  {"linha": "v1", "v": "1.2", "em": "2026-12-31T21:05:04-03:00", "t": "Sempre baixa a versão mais nova", "x": ["O executor guardava uma cópia velha enquanto o jogo ficava aberto."]},
+  {"linha": "painel", "em": "2026-12-31T20:54:35-03:00", "t": "Modo da fusão pelo site", "x": ["Escolha entre Split e Focus, com a previsão de quando cada um chega ao máximo."]},
+  {"linha": "v1", "v": "1.1", "em": "2026-12-31T20:54:02-03:00", "t": "Fusão com dois modos", "x": ["Split reparte o XP pelo time.", "Focus põe tudo no de maior dano até o level máximo."]},
+  {"linha": "painel", "em": "2026-12-31T18:41:15-03:00", "t": "Copiar senha", "x": ["Um clique para levar a senha da conta a outro aparelho."]},
+  {"linha": "v1", "v": "1.0", "em": "2026-12-31T18:39:35-03:00", "t": "Primeira versão por link", "x": ["Gira, ataca, funde, equipa o melhor time e faz raid.", "Uma linha no executor baixa tudo."]},
+  {"linha": "painel", "em": "2026-12-31T16:56:50-03:00", "t": "Um painel para cada nick", "x": ["Entrada com nick e senha. Cada pessoa só vê as próprias contas."]},
+  {"linha": "painel", "em": "2026-12-31T15:52:53-03:00", "t": "Histórico de raids", "x": ["Cada raid do dia, se venceu e por que alguma ficou de fora."]}
+]
