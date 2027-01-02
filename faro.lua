@@ -289,7 +289,7 @@ local function startSpin()
 							end
 						end
 						s.last = lot
-						task.wait(math.max(1, cfg.OpenCycleSeconds / math.max(1, svc:GetOpenSpeed())))
+						task.wait(math.max(1, cfg.OpenCycleSeconds / math.max(1, tonumber(svc:GetOpenSpeed(key)) or 1)))
 					end
 				end
 			end
@@ -982,12 +982,27 @@ local function currentWorldId(ts)
 	return cur
 end
 
-local MEGA_BASES = {
-	{ id = "MHA", egg = "MHAEgg", name = "Hero City" },
-	{ id = "OnePiece", egg = "OnePieceEgg", name = "Fruits Island" },
-	{ id = "Naruto", egg = "NarutoEgg", name = "Ninja Village" },
-	{ id = "DBZ", egg = "GokuEgg", name = "Super Island" },
-}
+local MEGA_BASES = {}
+pcall(function()
+	local I = ReplicatedStorage.Shared.Information
+	local Units, Stars = require(I.Units), require(I.SummonStars)
+	for _, w in ipairs(require(I.Worlds)) do
+		if not w.Hidden and not w.Lobby and w.Id ~= "Trial" then
+			for egg, star in pairs(Stars) do
+				local first = Units[star.Units[1]]
+				if (star.World or first and first.Category or "DBZ") == w.Id then
+					MEGA_BASES[#MEGA_BASES + 1] = { id = w.Id, egg = egg, name = w.DisplayName, price = w.Price or 0 }
+				end
+			end
+		end
+	end
+	table.sort(MEGA_BASES, function(a, b)
+		return a.price > b.price
+	end)
+end)
+if #MEGA_BASES == 0 then
+	MEGA_BASES[1] = { id = "DBZ", egg = "GokuEgg", name = "Super Island", price = 0 }
+end
 local function megaBase()
 	local open
 	pcall(function()
@@ -995,12 +1010,46 @@ local function megaBase()
 	end)
 	if type(open) == "table" then
 		for _, b in ipairs(MEGA_BASES) do
-			if open[b.id] == true or b.id == "DBZ" then
+			if open[b.id] == true or b.price == 0 then
 				return b
 			end
 		end
 	end
-	return MEGA_BASES[1]
+	return MEGA_BASES[#MEGA_BASES]
+end
+env.CodexBestRaid = function()
+	local base = megaBase()
+	local ok, id = pcall(function()
+		local Shared = ReplicatedStorage.Shared
+		local Raids, Enemies, UnitStats = require(Shared.Information.Raids), require(Shared.Information.Enemies), require(Shared.Modules.UnitStats)
+		local all = require(ReplicatedStorage.Packages.DataService).client:get({})
+		local dps = 0
+		for _, uid in pairs(all.EquippedUnits or {}) do
+			local u = (all.Units or {})[uid]
+			if u then
+				dps = dps + UnitStats.GetAttack(u)
+			end
+		end
+		dps = math.max(dps * 1.05, env.CodexJornada and tonumber(env.CodexJornada.dps) or 0)
+		local last
+		for _, b in ipairs(MEGA_BASES) do
+			local raid = Raids[b.id .. "Raid"]
+			if raid and ((all.DiscoveredWorlds or {})[b.id] == true or b.price == 0) then
+				local need = raid.BossHealth
+				for _, phase in ipairs(raid.Phases or {}) do
+					for _, e in ipairs(phase.Enemies or {}) do
+						need = need + e.Count * (Enemies[e.Id] and Enemies[e.Id].Health or 0)
+					end
+				end
+				last = b.id .. "Raid"
+				if dps * 480 >= need then
+					return last
+				end
+			end
+		end
+		return last
+	end)
+	return ok and id or base.id .. "Raid"
 end
 
 local function travelToMegaBase()
@@ -1050,7 +1099,7 @@ local function travelToMegaBase()
 			return nil
 		end
 		local best = nil
-		for _, sel in ipairs({ "#" .. base.egg, base.id == "MHA" and "#HeroStar" or nil }) do
+		for _, sel in ipairs({ "#" .. base.egg }) do
 			local okSel, res = pcall(function()
 				return workspace:QueryDescendants(sel)
 			end)
@@ -1070,9 +1119,9 @@ local function travelToMegaBase()
 				for _, inst in ipairs(parts) do
 					local n = string.lower(inst.Name)
 					local score = 0
-					if string.find(n, "mhaegg", 1, true) then
+					if n == string.lower(base.egg) then
 						score = 100
-					elseif string.find(n, "hero star", 1, true) then
+					elseif string.find(n, string.lower(base.egg), 1, true) then
 						score = 90
 					elseif string.find(n, "summon", 1, true) then
 						score = 50
@@ -1227,6 +1276,9 @@ local function startRaidFarm()
 		while alive() do
 			local ok, wait = pcall(function()
 				local raid, phase, secs = svc:GetRaid(), svc:GetPhase(), svc:GetSecondsLeft()
+				if not s.busy and not s.entered and env.CodexMegaConfig and not env.CodexMegaConfig.raidPicked then
+					s.raidId = env.CodexBestRaid()
+				end
 				local name = raid and raid.DisplayName or "raid"
 				if svc:IsInRaid() then
 					if not s.entered then
@@ -1511,7 +1563,10 @@ for k in pairs(MEGA_PARTS) do
 		env.CodexMegaConfig[k] = true
 	end
 end
-raidFarmState().raidId = env.CodexMegaConfig.raidId or megaBase().id .. "Raid"
+if env.CodexMegaConfig.raidPicked == nil then
+	env.CodexMegaConfig.raidPicked = env.CodexMegaConfig.raidId ~= nil and env.CodexMegaConfig.raidId ~= "MHARaid"
+end
+raidFarmState().raidId = env.CodexMegaConfig.raidPicked and env.CodexMegaConfig.raidId or env.CodexBestRaid()
 env.CodexMegaKeep = function()
 	if not megaBrainState().running then
 		return
@@ -2003,9 +2058,9 @@ end
 local raidLabels, raidIdByLabel, raidLabelById = {}, {}, {}
 pcall(function()
 	local Worlds = require(ReplicatedStorage.Shared.Information.Worlds)
-	for i = 6, 10 do
-		local w = Worlds[i]
-		if type(w) == "table" and w.Id then
+	local Raids = require(ReplicatedStorage.Shared.Information.Raids)
+	for _, w in ipairs(Worlds) do
+		if type(w) == "table" and w.Hidden and Raids[w.Id] then
 			local label = tostring(w.DisplayName or w.Id) .. " (" .. tostring(w.Id) .. ")"
 			raidLabels[#raidLabels + 1] = label
 			raidIdByLabel[label] = w.Id
@@ -2014,7 +2069,7 @@ pcall(function()
 	end
 end)
 if #raidLabels == 0 then
-	raidLabels = { "Super Island Raid (DBZRaid)", "Ninja Village Raid (NarutoRaid)", "Fruits Island Raid (OnePieceRaid)", "Hero City Raid (MHARaid)", "Paths Raid (AOTRaid)" }
+	raidLabels = { "Super Island Raid (DBZRaid)", "Ninja Village Raid (NarutoRaid)", "Fruits Island Raid (OnePieceRaid)", "Hero City Raid (MHARaid)", "Walled City Raid (AOTRaid)" }
 	for _, label in ipairs(raidLabels) do
 		raidIdByLabel[label] = string.match(label, "%(([%w]+)%)")
 		raidLabelById[raidIdByLabel[label]] = label
@@ -2047,6 +2102,7 @@ if raidTab then
 				if raidId then
 					raidFarmState().raidId = raidId
 					env.CodexRaidChoice = raidId
+					env.CodexMegaConfig.raidPicked = true
 				end
 			end,
 		})
@@ -2668,7 +2724,7 @@ end)
 			end
 			raidFarmState().raidId = v
 			pcall(function() raidDropdown:Set(raidLabelById[v]) end)
-			env.CodexMegaConfig.raid = true
+			env.CodexMegaConfig.raid, env.CodexMegaConfig.raidPicked = true, true
 			saveMegaConfig()
 			t, v = "raid", true
 		end
@@ -2704,6 +2760,7 @@ end)
 			assert(raidLabelById[v], "raid desconhecida")
 			pcall(function() raidDropdown:Set(raidLabelById[v]) end)
 			raidFarmState().raidId = v
+			env.CodexMegaConfig.raidPicked = true
 			saveMegaConfig()
 		elseif t == "range" then
 			local n = math.clamp(math.floor(tonumber(v) or 40), 5, 100)
