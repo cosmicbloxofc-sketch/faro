@@ -143,6 +143,7 @@ local function startAttack()
 		local ok, err = pcall(function()
 			local combat = require(ReplicatedStorage.Shared.Services.CombatService)
 			local tag = require(ReplicatedStorage.Shared.Configs.EnemiesConfig).Tags.Attackable
+			local EnemyInfo = require(ReplicatedStorage.Shared.Information.Enemies)
 			while state.running and state.gen == gen do
 				local char = player.Character
 				local root = char and char:FindFirstChild("HumanoidRootPart")
@@ -166,7 +167,8 @@ local function startAttack()
 								if megaOn or raidOn then
 									local n = string.lower(enemy.Name)
 									local isBoss = false
-									if megaOn and (string.find(n, "tomura", 1, true) or string.find(n, "tomuro", 1, true)) then
+									local def = EnemyInfo[enemy.Name]
+									if megaOn and not raidOn and def and def.Boss and not def.RaidBoss and d < 400 then
 										isBoss = true
 									end
 									if raidBoss and (n == raidBoss or string.find(raidBoss, n, 1, true) or string.find(n, raidBoss, 1, true)) then
